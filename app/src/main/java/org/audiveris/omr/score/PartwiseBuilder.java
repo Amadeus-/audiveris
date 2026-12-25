@@ -127,7 +127,6 @@ import org.audiveris.proxymusic.BeamValue;
 import org.audiveris.proxymusic.Clef;
 import org.audiveris.proxymusic.ClefSign;
 import org.audiveris.proxymusic.Coda;
-import org.audiveris.proxymusic.Credit;
 import org.audiveris.proxymusic.Defaults;
 import org.audiveris.proxymusic.Degree;
 import org.audiveris.proxymusic.DegreeAlter;
@@ -3094,7 +3093,9 @@ public class PartwiseBuilder
                     scorePartwise.getIdentification().getCreator().add(typedText);
                 }
 
-                case UnknownRole -> {}
+                case UnknownRole -> {
+                    return;
+                }
 
                 default -> {
                     // LyricItem, Direction, Metronome, ChordName are handled through related Note
@@ -3103,35 +3104,9 @@ public class PartwiseBuilder
                 }
             }
 
-            // Credits
-            Credit pmCredit = factory.createCredit();
-            // For MusicXML, page # is counted from 1, whatever the pageIndex
-            pmCredit.setPage(new BigInteger("" + (1 + score.getPageIndex(current.page))));
-
-            if (typedText != null) {
-                final String type = typedText.getType();
-
-                if (type != null) {
-                    final JAXBElement jeType = factory.createCreditCreditType(type);
-                    pmCredit.getCreditTypeOrLinkOrBookmark().add(jeType);
-                }
-            }
-
-            FormattedText creditWords = factory.createFormattedText();
-            creditWords.setValue(sentence.getValue());
-
-            // Font information
-            setFontInfo(creditWords, sentence);
-
-            // Position is relative to sheet (with margins!)
-            Point2D pt = sentence.getLocation();
-            creditWords.setDefaultX(toTenths(pt.getX()).add(pageHorizontalMargin));
-            creditWords.setDefaultY(
-                    toTenths(current.page.getSheet().getHeight() - pt.getY())//
-                            .add(pageVerticalMargin));
-            final JAXBElement jeCreditWords = factory.createCreditCreditWords(creditWords);
-            pmCredit.getCreditTypeOrLinkOrBookmark().add(jeCreditWords);
-            scorePartwise.getCredit().add(pmCredit);
+            // Only the clean <identification> / <movement-title> metadata built above is emitted.
+            // Positioned <credit> elements are intentionally not written, to avoid piling
+            // mis-roled footers and boilerplate into the title frame.
         } catch (Exception ex) {
             logger.warn(ct.trans("error.visiting.in", sentence, current.page, ex), ex);
         }
