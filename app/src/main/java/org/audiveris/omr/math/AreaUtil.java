@@ -21,6 +21,9 @@
 // </editor-fold>
 package org.audiveris.omr.math;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import ij.process.ByteProcessor;
 
 import java.awt.Shape;
@@ -36,6 +39,10 @@ import java.awt.geom.Point2D;
  */
 public abstract class AreaUtil
 {
+    //~ Static fields/initialization ---------------------------------------------------------------
+
+    private static final Logger logger = LoggerFactory.getLogger(AreaUtil.class);
+
     //~ Constructors -------------------------------------------------------------------------------
 
     // Not meant to be instantiated.
@@ -139,12 +146,39 @@ public abstract class AreaUtil
         int lastWhiteY = -1; // Ordinate of last white row
         int whiteCount = 0; // Count of rows where item is white (broken)
 
-        final int yMin = (int) Math.ceil(leftLimit.getFirstPoint().getY());
-        final int yMax = (int) Math.floor(leftLimit.getLastPoint().getY());
+        // ImageJ ByteProcessor.get does no bounds check, so clamp every access to image bounds.
+        // A path point can fall outside [0,width)x[0,height) for a staff near a page edge.
+        final int maxX = filter.getWidth() - 1;
+        final int maxY = filter.getHeight() - 1;
+
+        final int rawYMin = (int) Math.ceil(leftLimit.getFirstPoint().getY());
+        final int rawYMax = (int) Math.floor(leftLimit.getLastPoint().getY());
+        final int yMin = Math.max(0, Math.min(rawYMin, maxY));
+        final int yMax = Math.max(0, Math.min(rawYMax, maxY));
+
+        if ((yMin != rawYMin) || (yMax != rawYMax)) {
+            logger.debug("verticalCore y range [{}..{}] clamped to [{}..{}]",
+                    rawYMin, rawYMax, yMin, yMax);
+        }
 
         for (int y = yMin; y <= yMax; y++) {
-            final int xMin = (int) Math.floor(leftLimit.xAtY(y));
-            final int xMax = (int) Math.ceil(rightLimit.xAtY(y));
+            final int rawXMin = (int) Math.floor(leftLimit.xAtY(y));
+            final int rawXMax = (int) Math.ceil(rightLimit.xAtY(y));
+            final int xMin = Math.max(0, Math.min(rawXMin, maxX));
+            final int xMax = Math.max(0, Math.min(rawXMax, maxX));
+
+            if ((xMin != rawXMin) || (xMax != rawXMax)) {
+                logger.debug("verticalCore x span [{}..{}] clamped to [{}..{}] at y:{}",
+                        rawXMin, rawXMax, xMin, xMax, y);
+            }
+
+            // Skip a row whose clamped x-span is empty (treated as a white/broken row)
+            if (xMin > xMax) {
+                whiteCount++;
+                lastWhiteY = y;
+
+                continue;
+            }
 
             // Make sure the row is not empty
             boolean empty = true;
