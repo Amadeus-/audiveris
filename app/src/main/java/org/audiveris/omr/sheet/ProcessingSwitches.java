@@ -268,6 +268,10 @@ public class ProcessingSwitches
                 false,
                 "Accept disconnected braced parts");
 
+        final Constant.Boolean bracedToConnectedPartBelow = new Constant.Boolean(
+                false,
+                "Accept a braced part also bar-connected to the part below");
+
         final Constant.Boolean implicitTuplets = new Constant.Boolean(false, "Implicit tuplets");
     }
 

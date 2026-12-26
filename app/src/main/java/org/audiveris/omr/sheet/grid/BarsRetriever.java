@@ -1842,9 +1842,27 @@ public class BarsRetriever
         final Staff firstStaff = staffManager.getStaff(firstId - 1);
         final Staff lastStaff = staffManager.getStaff(lastId - 1);
 
-        return !isPartConnected(firstStaff, TOP) // Not connected above
-                && !isPartConnected(lastStaff, BOTTOM) // Not connected below
-                && (isPartConnected(firstStaff, BOTTOM) // Either internally connected
+        if (isPartConnected(firstStaff, TOP)) {
+            return false; // Connected above: not a standalone braced part
+        }
+
+        // Is the brace internally bar-connected? (a connection between its two staves)
+        final boolean internal = isPartConnected(firstStaff, BOTTOM);
+
+        // A brace glyph carrying an internal bar-connection denotes a genuine 2-staff grand
+        // staff (e.g. a piano or an organ manual). When its bottom staff is ALSO bar-connected
+        // to a neighbor below (standard organ engraving joins the lower manual to the pedal with
+        // a full-height barline), the detected brace is still authoritative, provided the
+        // dedicated switch is set. Without the switch, legacy behavior rejects such a group.
+        if (internal
+                && isPartConnected(lastStaff, BOTTOM)
+                && sheet.getStub().getProcessingSwitches().getValue(
+                        ProcessingSwitch.bracedToConnectedPartBelow)) {
+            return true;
+        }
+
+        return !isPartConnected(lastStaff, BOTTOM) // Not connected below
+                && (internal // Either internally connected
                         || // Or accept lack of internal connection
                         sheet.getStub().getProcessingSwitches().getValue(
                                 ProcessingSwitch.disconnectedBracedParts));
