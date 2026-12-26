@@ -78,6 +78,7 @@ public enum ProcessingSwitch
     indentations(ProcessingSwitches.constants.indentations),
     bothSharedHeadDots(ProcessingSwitches.constants.bothSharedHeadDots),
     disconnectedBracedParts(ProcessingSwitches.constants.disconnectedBracedParts),
+    bracedToConnectedPartBelow(ProcessingSwitches.constants.bracedToConnectedPartBelow),
     implicitTuplets(ProcessingSwitches.constants.implicitTuplets),
 
     // Obsolete switches
