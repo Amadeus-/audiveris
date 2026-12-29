@@ -97,6 +97,7 @@ import org.audiveris.omr.sig.relation.ChordPauseRelation;
 import org.audiveris.omr.sig.relation.ChordPedalRelation;
 import org.audiveris.omr.sig.relation.ChordSentenceRelation;
 import org.audiveris.omr.sig.relation.ChordSyllableRelation;
+import org.audiveris.omr.sig.relation.ChordWedgeRelation;
 import org.audiveris.omr.sig.relation.FermataChordRelation;
 import org.audiveris.omr.sig.relation.MarkerBarRelation;
 import org.audiveris.omr.sig.relation.OctaveShiftChordRelation;
@@ -173,6 +174,7 @@ import org.audiveris.proxymusic.NoteheadValue;
 import org.audiveris.proxymusic.ObjectFactory;
 import org.audiveris.proxymusic.OctaveShift;
 import org.audiveris.proxymusic.Ornaments;
+import org.audiveris.proxymusic.OtherText;
 import org.audiveris.proxymusic.OverUnder;
 import org.audiveris.proxymusic.PageLayout;
 import org.audiveris.proxymusic.PageMargins;
@@ -194,6 +196,7 @@ import org.audiveris.proxymusic.ScoreInstrument;
 import org.audiveris.proxymusic.ScorePart;
 import org.audiveris.proxymusic.ScorePartwise;
 import org.audiveris.proxymusic.Segno;
+import org.audiveris.proxymusic.ShowTuplet;
 import org.audiveris.proxymusic.Slur;
 import org.audiveris.proxymusic.Sound;
 import org.audiveris.proxymusic.StaffDetails;
@@ -215,6 +218,7 @@ import org.audiveris.proxymusic.TiedType;
 import org.audiveris.proxymusic.Time;
 import org.audiveris.proxymusic.TimeModification;
 import org.audiveris.proxymusic.TimeSymbol;
+import org.audiveris.proxymusic.Transpose;
 import org.audiveris.proxymusic.Tuplet;
 import org.audiveris.proxymusic.TypedText;
 import org.audiveris.proxymusic.Unpitched;
@@ -296,6 +300,9 @@ public class PartwiseBuilder
     /** Maximum level number. */
     private static final int MAX_LEVEL_NUMBER = 16;
 
+    /** Diatonic steps for each number of semitones within an octave. */
+    private static final int[] DIATONIC_STEPS = { 0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6 };
+
     //~ Instance fields ----------------------------------------------------------------------------
 
     /** The ScorePartwise instance to be populated. */
@@ -321,6 +328,9 @@ public class PartwiseBuilder
 
     /** Map of Tuplet numbers, reset for every Measure. */
     private final Map<TupletInter, Integer> tupletNumbers = new HashMap<>();
+
+    /** Map of numbers for the complete wedges. */
+    private final Map<WedgeInter, Integer> wedgeNumbers = new HashMap<>();
 
     /** Factory for ProxyMusic entities. */
     private final ObjectFactory factory = new ObjectFactory();
@@ -901,13 +911,27 @@ public class PartwiseBuilder
     //---------------//
     // getSlurNumber //
     //---------------//
-    private Integer getSlurNumber (SlurInter slur)
+    /**
+     * Report the number to use for the provided slur, allocating one if needed.
+     *
+     * @param slur       the slur at hand
+     * @param keepNumber true if the number must stay allocated for a further use of this slur
+     * @return the slur number, null if no number is available
+     */
+    private Integer getSlurNumber (SlurInter slur,
+                                   boolean keepNumber)
     {
         Integer num = slurNumbers.get(slur);
 
         if (num != null) {
-            slurNumbers.remove(slur);
-            logger.debug("{} last use {} -> {}", slur, num, slurNumbers);
+            if (keepNumber) {
+                // The slur resumes in this system, its number is needed once more
+                logger.debug("{} still in use {} -> {}", slur, num, slurNumbers);
+            } else {
+                // This was the last use of this number, freed for a new slur
+                slurNumbers.remove(slur);
+                logger.debug("{} last use {} -> {}", slur, num, slurNumbers);
+            }
 
             return num;
         } else {
@@ -930,6 +954,29 @@ public class PartwiseBuilder
         logger.warn(ct.trans("no.number.for", slur));
 
         return null;
+    }
+
+    //----------------//
+    // getWedgeNumber //
+    //----------------//
+    /**
+     * Report the number which pairs the start and the stop of a wedge.
+     * An incomplete wedge gets a reserved number, so that it can't be paired with another one.
+     *
+     * @param wedge the wedge to number
+     * @return the wedge number, in the range 1 to 16
+     */
+    private int getWedgeNumber (WedgeInter wedge)
+    {
+        if (wedge.getChord(RIGHT) == null) {
+            return 15; // Start only
+        }
+
+        if (wedge.getChord(LEFT) == null) {
+            return 16; // Stop only
+        }
+
+        return wedgeNumbers.computeIfAbsent(wedge, w -> wedgeNumbers.size() % 14 + 1);
     }
 
     //---------//
@@ -1117,7 +1164,7 @@ public class PartwiseBuilder
 
                 if (obj instanceof Attributes attributes) {
                     // Check for clef on proper staff
-                    for (Clef clef : attributes.getClef()) {
+                    for (Clef clef : attributes.getClef().reversed()) {
                         // Check proper staff (in case of multi-staff part)
                         if (Objects.equals(clef.getNumber(), newClef.getNumber())) {
                             // Same staff, so check whether the clef is the same
@@ -1567,6 +1614,13 @@ public class PartwiseBuilder
             Clef pmClef = buildClef(clef);
 
             if (isNewClef(pmClef)) {
+                // A clef change must stay at its place, not in attributes written before some notes
+                final List<Object> items = current.pmMeasure.getNoteOrBackupOrForward();
+
+                if (!items.isEmpty() && (items.getLast() != current.pmAttributes)) {
+                    current.pmAttributes = null;
+                }
+
                 getAttributes().getClef().add(pmClef);
             }
         } catch (Exception ex) {
@@ -1687,7 +1741,14 @@ public class PartwiseBuilder
             Dynamics pmDynamics = factory.createDynamics();
 
             // Precise dynamic signature
-            pmDynamics.getPOrPpOrPpp().add(getDynamicsObject(dynamics.getShape()));
+            if (dynamics.hasParentheses()) {
+                // MusicXML has no parentheses attribute for dynamics
+                final OtherText other = factory.createOtherText();
+                other.setValue("(" + dynamics.getSymbolString() + ")");
+                pmDynamics.getPOrPpOrPpp().add(factory.createDynamicsOtherDynamics(other));
+            } else {
+                pmDynamics.getPOrPpOrPpp().add(getDynamicsObject(dynamics.getShape()));
+            }
 
             // Staff?
             Staff staff = current.note.getStaff();
@@ -1774,6 +1835,35 @@ public class PartwiseBuilder
         }
     }
 
+    //--------------------//
+    // processGraceChords //
+    //--------------------//
+    /**
+     * Process the grace chord(s), if any, linked to the provided chord on the provided side.
+     *
+     * @param chord the standard chord
+     * @param side  LEFT for graces before the chord, RIGHT for graces after the chord
+     */
+    private void processGraceChords (AbstractChordInter chord,
+                                     HorizontalSide side)
+    {
+        if (chord instanceof HeadChordInter headChord) {
+            SmallChordInter small = headChord.getGraceChord(side);
+
+            if (small != null) {
+                BeamGroupInter group = small.getBeamGroup();
+
+                if (group != null) {
+                    for (AbstractChordInter ch : group.getChords()) {
+                        processChord(ch);
+                    }
+                } else {
+                    processChord(small);
+                }
+            }
+        }
+    }
+
     //------------//
     // processKey //
     //------------//
@@ -1790,6 +1880,13 @@ public class PartwiseBuilder
             logger.debug("Visiting {}", keySignature);
 
             if (keySignature == null) {
+                return;
+            }
+
+            if (keySignature.getFifths() == null) {
+                // A key cancellation has no fifths value yet, nothing to export
+                logger.debug("No fifths value for {}", keySignature);
+
                 return;
             }
 
@@ -2104,6 +2201,11 @@ public class PartwiseBuilder
                     // TODO
                     ///processTime(4,4,null);
                 }
+
+                // Transposing instrument?
+                if (isScoreFirstMeasure) {
+                    processTransposition(current.logicalPart.getTransposition());
+                }
             }
 
             // Clefs may be inserted further down the measure
@@ -2171,24 +2273,13 @@ public class PartwiseBuilder
                             wedgeIters.push(timeOffset);
 
                             // Grace chord(s) before this chord?
-                            if (chord instanceof HeadChordInter headChord) {
-                                SmallChordInter small = headChord.getGraceChord();
-
-                                if (small != null) {
-                                    BeamGroupInter group = small.getBeamGroup();
-
-                                    if (group != null) {
-                                        for (AbstractChordInter ch : group.getChords()) {
-                                            processChord(ch);
-                                        }
-                                    } else {
-                                        processChord(small);
-                                    }
-                                }
-                            }
+                            processGraceChords(chord, LEFT);
 
                             // Delegate to the chord children directly
                             processChord(chord);
+
+                            // Grace chord(s) after this chord?
+                            processGraceChords(chord, RIGHT);
                             timeCounter = timeCounter.plus(chord.getDuration());
                         }
                     }
@@ -2375,7 +2466,7 @@ public class PartwiseBuilder
 
                 if (!current.measure.isDummy()) {
                     // Grace?
-                    if (isFirstInChord && note.getShape().isSmallHead()) {
+                    if (note.getShape().isSmallHead()) {
                         Grace grace = factory.createGrace();
                         current.pmNote.setGrace(grace);
 
@@ -3153,10 +3244,18 @@ public class PartwiseBuilder
                 getNotations().getTiedOrSlurOrTuplet().add(tied);
             } else {
                 // Number attribute
-                Integer num = getSlurNumber(slur);
+                // A slur which resumes in this system, from a preceding system,
+                // keeps its number until its RIGHT side is reached
+                final boolean keepNumber = isStart && (slur.getExtension(LEFT) != null);
+                Integer num = getSlurNumber(slur, keepNumber);
 
                 if (isStart) {
-                    addSlur(slur, num, LEFT, false);
+                    if (slur.getExtension(LEFT) != null) {
+                        // The slur resumes in this system, from a preceding system
+                        addSlur(slur, num, LEFT, true);
+                    } else {
+                        addSlur(slur, num, LEFT, false);
+                    }
 
                     if (slur.getHead(RIGHT) == null) {
                         addSlur(slur, num, RIGHT, true);
@@ -3324,6 +3423,36 @@ public class PartwiseBuilder
         times.add(time);
     }
 
+    //----------------------//
+    // processTransposition //
+    //----------------------//
+    /**
+     * Export the transposition of the current part.
+     *
+     * @param semitones number of semitones from written to sounding pitch, perhaps null
+     */
+    private void processTransposition (Integer semitones)
+    {
+        if (semitones == null || semitones == 0) {
+            return;
+        }
+
+        // MusicXML wants the octaves apart from the remaining interval
+        final int octaves = semitones / 12;
+        final int chromatic = semitones % 12;
+        final int diatonic = Integer.signum(chromatic) * DIATONIC_STEPS[Math.abs(chromatic)];
+
+        final Transpose transpose = factory.createTranspose();
+        transpose.setDiatonic(BigInteger.valueOf(diatonic));
+        transpose.setChromatic(BigDecimal.valueOf(chromatic));
+
+        if (octaves != 0) {
+            transpose.setOctaveChange(BigInteger.valueOf(octaves));
+        }
+
+        getAttributes().getTranspose().add(transpose);
+    }
+
     //---------------//
     // processTuplet //
     //---------------//
@@ -3335,8 +3464,13 @@ public class PartwiseBuilder
             Tuplet pmTuplet = factory.createTuplet();
 
             // Brackets
-            if (constants.avoidTupletBrackets.isSet()) {
+            if (constants.avoidTupletBrackets.isSet() || tuplet.isImplicit()) {
                 pmTuplet.setBracket(YesNo.NO);
+            }
+
+            // Nothing is printed for an implicit tuplet
+            if (tuplet.isImplicit()) {
+                pmTuplet.setShowNumber(ShowTuplet.NONE);
             }
 
             // Placement (for start only)
@@ -3430,6 +3564,9 @@ public class PartwiseBuilder
 
             // default-x using note left side (No offset for the time being)
             pmWedge.setDefaultX(toTenths(refPoint.getX() - referenceNote.getCenterLeft().x));
+
+            // Number
+            pmWedge.setNumber(getWedgeNumber(wedge));
 
             // Everything is OK
             directionType.setWedge(pmWedge);
@@ -3715,7 +3852,41 @@ public class PartwiseBuilder
             this.wedge = wedge;
             this.side = side;
             this.referenceNote = referenceNote;
-            this.timeOffset = timeOffset;
+            this.timeOffset = (side == RIGHT && isBeyondLastChord()) //
+                    ? referenceNote.getChord().getEndTime()
+                    : timeOffset;
+        }
+
+        /**
+         * Tell whether the wedge ends beyond the last chord of the system in its staff.
+         * There is no next chord in the system to stop such a wedge, so it lasts until chord end.
+         * This does not apply if another wedge starts on the same chord, nor if the last voice of
+         * the measure, after which the stop gets written, ends before the chord does.
+         *
+         * @return true if so
+         */
+        private boolean isBeyondLastChord ()
+        {
+            final AbstractChordInter chord = referenceNote.getChord();
+            final Measure measure = chord.getMeasure();
+            final double xEnd = wedge.getLine1().getX2();
+
+            if ((measure.getStack() != measure.getStack().getSystem().getLastStack())
+                    || (xEnd <= chord.getCenter().x + chord.getBounds().width)
+                    || (chord.getVoice() == null) || (chord.getEndTime() == null)) {
+                return false;
+            }
+
+            final List<Voice> voices = measure.getVoices();
+            final Rational lastEnd = voices.get(voices.size() - 1).getLastChord().getEndTime();
+
+            return ((lastEnd == null) || (lastEnd.compareTo(chord.getEndTime()) >= 0))
+                    && measure.getStandardChords().stream().noneMatch(
+                            c -> c.getStaves().contains(referenceNote.getStaff())
+                                    && (c.getCenter().x > xEnd))
+                    && chord.getSig().getRelations(chord, ChordWedgeRelation.class).stream()
+                            .filter(r -> ((ChordWedgeRelation) r).getSide() == LEFT)
+                            .allMatch(r -> chord.getSig().getOppositeInter(chord, r) == wedge);
         }
     }
 
@@ -3749,7 +3920,11 @@ public class PartwiseBuilder
                     if ((chord != null) && (chord.getMeasure() == measure)) {
                         // We take the first note of the chord as reference
                         AbstractNoteInter refNote = (AbstractNoteInter) chord.getNotes().get(0);
-                        events.add(new TimedWedge(wedge, side, refNote, chord.getTimeOffset()));
+                        // A wedge which starts and stops on the same chord lasts until chord end
+                        final Rational offset = (side == RIGHT && wedge.getChord(LEFT) == chord)
+                                ? chord.getEndTime()
+                                : chord.getTimeOffset();
+                        events.add(new TimedWedge(wedge, side, refNote, offset));
                     }
                 }
             }

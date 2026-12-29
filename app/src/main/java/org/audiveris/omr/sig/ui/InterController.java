@@ -62,6 +62,7 @@ import org.audiveris.omr.sig.inter.BarConnectorInter;
 import org.audiveris.omr.sig.inter.BarlineInter;
 import org.audiveris.omr.sig.inter.BraceInter;
 import org.audiveris.omr.sig.inter.ChordNameInter;
+import org.audiveris.omr.sig.inter.DynamicsInter;
 import org.audiveris.omr.sig.inter.HeadChordInter;
 import org.audiveris.omr.sig.inter.HeadInter;
 import org.audiveris.omr.sig.inter.Inter;
@@ -85,6 +86,7 @@ import org.audiveris.omr.sig.inter.WordInter;
 import org.audiveris.omr.sig.relation.AugmentationRelation;
 import org.audiveris.omr.sig.relation.BarConnectionRelation;
 import org.audiveris.omr.sig.relation.BeamStemRelation;
+import org.audiveris.omr.sig.relation.ChordGraceRelation;
 import org.audiveris.omr.sig.relation.ChordWedgeRelation;
 import org.audiveris.omr.sig.relation.Containment;
 import org.audiveris.omr.sig.relation.FlagStemRelation;
@@ -1996,11 +1998,16 @@ public class InterController
         }
 
         if (relation instanceof ChordWedgeRelation) {
-            // This relation is declared multi-source & single-target
+            // This relation is declared multi-source & multi-target
             // But is single source (chord) for each given horizontal side
             final AbstractChordInter chord = (AbstractChordInter) source;
             final WedgeInter wedge = (WedgeInter) target;
-            final HorizontalSide side = (chord.getCenter().x < wedge.getCenter().x) ? LEFT : RIGHT;
+            HorizontalSide side = (chord.getCenter().x < wedge.getCenter().x) ? LEFT : RIGHT;
+
+            if (wedge.getChord(side) == chord) {
+                side = side.opposite(); // Chord already linked on this side, use the other side
+            }
+
             final ChordWedgeRelation existingRel = wedge.getChordRelation(side);
 
             if (existingRel != null) {
@@ -2040,6 +2047,14 @@ public class InterController
                             toRemove.remove(mirrorRel);
                         }
                     }
+                }
+
+                // Specific case of (single target) grace chord:
+                // We allow a chord source to have one grace chord on each side
+                if (relation instanceof ChordGraceRelation) {
+                    final int x = source.getCenter().x;
+                    final boolean before = target.getCenter().x < x;
+                    toRemove.removeIf(rel -> (sig.getEdgeTarget(rel).getCenter().x < x) != before);
                 }
             }
         }
@@ -2281,6 +2296,25 @@ public class InterController
                 }
 
                 sheet.getInterIndex().publish(null); // TODO: publish both parts?
+            }
+        }.execute();
+    }
+
+    //-------------------//
+    // toggleParentheses //
+    //-------------------//
+    /**
+     * Toggles the parentheses around a dynamics.
+     */
+    @UIThread
+    public void toggleParentheses (final DynamicsInter dynamics)
+    {
+        new CtrlTask(DO, "toggleParentheses")
+        {
+            @Override
+            protected void build ()
+            {
+                seq.add(new ParenthesesTask(dynamics));
             }
         }.execute();
     }
