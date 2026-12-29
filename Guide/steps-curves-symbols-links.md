@@ -89,7 +89,7 @@ Per system (`buildSymbols :155-181`): `retrieveFineBoxes` (a `smallChordMargin` 
 | Shape family | Result | Notes |
 |---|---|---|
 | `CLUTTER` | null | |
-| `OTTAVA/QUINDICESIMA/VENTIDUESIMA` | `OctaveShiftInter.create` | staff "very questionable" |
+| `OTTAVA/QUINDICESIMA/VENTIDUESIMA` | `OctaveShiftInter.create` | ⭐ **fork change (`5039ecf9b`)**: grand-staff-aware staff pick (`selectStaff` — staff the sign sits above/below, not just ordinate-closest) + dashed-line extent scan (`detectDashEnd`, NO_STAFF band scan) so the line embraces the right chords → a complete start **and** stop in export. Upstream was "staff very questionable" + fixed placeholder length (orphan start, no stop). |
 | `DOT_set` | null, `dotFactory.instantDotChecks` | §7 |
 | `REPEAT_*_BAR(S)` | `MeasureRepeatInter.create` | |
 | clefs `G/F/C/PERCUSSION` | `ClefInter.createValid` | |
