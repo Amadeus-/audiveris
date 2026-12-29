@@ -24,8 +24,10 @@ package org.audiveris.omr.sig.inter;
 import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.glyph.Glyph;
 import org.audiveris.omr.glyph.Shape;
+import static org.audiveris.omr.image.PixelSource.BACKGROUND;
 import org.audiveris.omr.math.PointUtil;
 import org.audiveris.omr.sheet.Part;
+import org.audiveris.omr.sheet.Picture;
 import org.audiveris.omr.sheet.Scale;
 import org.audiveris.omr.sheet.Sheet;
 import org.audiveris.omr.sheet.Staff;
@@ -59,6 +61,8 @@ import static org.audiveris.omr.util.HorizontalSide.*;
 import org.audiveris.omr.util.Jaxb;
 import static org.audiveris.omr.util.VerticalSide.*;
 import org.audiveris.omr.util.WrappedBoolean;
+
+import ij.process.ByteProcessor;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -874,12 +878,24 @@ public class OctaveShiftInter
     /**
      * (Try to) create an instance of OctaveShiftInter.
      * <p>
-     * TODO: this is a VERY PRELIMINARY implementation!
+     * Two improvements over the original preliminary implementation:
+     * <ol>
+     * <li><b>Grand-staff-aware staff selection</b>: an octave shift sign is physically drawn
+     * <i>above</i> the staff it modifies (ALTA) or <i>below</i> it (BASSA). We therefore bind it to
+     * the nearest staff the sign sits vertically outside of, on the proper side, rather than blindly
+     * to the ordinate-closest staff (which, within a grand staff, may be the wrong staff).
+     * <li><b>Dashed-line extent detection</b>: we scan the staff-line-free binary image rightward
+     * from the value symbol to measure the real extent of the "8va - - - -" dashed line, instead of
+     * using a fixed default length. A proper extent lets {@link #searchLinks} embrace the correct
+     * range of chords and thus produce both a LEFT (start) and a RIGHT (stop) chord relation, so the
+     * exported MusicXML octave-shift is a complete start+stop spanner (an orphan start with no stop
+     * is silently discarded by downstream importers).
+     * </ol>
      *
      * @param glyph        the underlying glyph (just the value part, with no dash part)
      * @param shape        OTTAVA, QUINDICESIMA or VENTIDUESIMA
      * @param grade        interpretation quality
-     * @param closestStaff closest staff, which may not be the right one!
+     * @param closestStaff closest staff, ordinate-wise (may not be the right one!)
      * @return the created instance or null
      */
     public static Inter create (Glyph glyph,
@@ -887,25 +903,141 @@ public class OctaveShiftInter
                                 double grade,
                                 Staff closestStaff)
     {
-        // TODO: Search a more suitable staff than just the vertically closest one
-        final Staff staff = closestStaff;
-        //
-        // Item cannot be located within staff height
         final Point center = glyph.getCenter();
 
+        // Grand-staff-aware staff selection (fall back to the ordinate-closest staff)
+        final Staff staff = selectStaff(closestStaff, center);
+
+        if (staff == null) {
+            return null;
+        }
+
+        // Item cannot be located within staff height
         if (staff.distanceTo(center) <= 0) {
             return null;
         }
 
-        //TODO: Can we check for presence of a long dashed line???
-        //
         final OctaveShiftInter os = new OctaveShiftInter(glyph, shape, null, grade);
         final Scale scale = staff.getSystem().getSheet().getScale();
-        final int lineLg = scale.toPixels(DEFAULT_LINE_LENGTH);
-        os.line = new Line2D.Double(center, new Point(center.x + lineLg, center.y));
+
+        // Right end of the horizontal line: measured dashed-line extent, else a default length
+        final int defaultRight = center.x + scale.toPixels(DEFAULT_LINE_LENGTH);
+        final int rightX = Math.max(defaultRight, detectDashEnd(staff, glyph, center, scale));
+        os.line = new Line2D.Double(center, new Point(rightX, center.y));
         os.setStaff(staff);
 
         return os;
+    }
+
+    //---------------//
+    // detectDashEnd //
+    //---------------//
+    /**
+     * Measure the right abscissa of the "8va - - - -" dashed line by scanning the staff-line-free
+     * binary image rightward, starting just after the value symbol, within a thin horizontal band
+     * centered on the value symbol.
+     * <p>
+     * Dashes are separated by gaps, so a bounded gap tolerance is applied; scanning stops at the
+     * first excessive gap, at the staff right abscissa, or at the image border.
+     *
+     * @param staff  the related staff
+     * @param glyph  the value symbol glyph
+     * @param center the value symbol center
+     * @param scale  the sheet scale
+     * @return the detected right abscissa, or the value symbol right edge if no dashes are found
+     */
+    private static int detectDashEnd (Staff staff,
+                                      Glyph glyph,
+                                      Point center,
+                                      Scale scale)
+    {
+        final Rectangle gBox = glyph.getBounds();
+        int lastInk = gBox.x + gBox.width; // Default: just past the value symbol
+
+        try {
+            final Sheet sheet = staff.getSystem().getSheet();
+            final ByteProcessor buf = sheet.getPicture().getSource(Picture.SourceKey.NO_STAFF);
+
+            if (buf == null) {
+                return lastInk;
+            }
+
+            final int interline = scale.getInterline();
+
+            // Thin band spanning the value symbol height (slightly padded)
+            final int pad = Math.max(1, (int) Math.rint(interline * 0.25));
+            final int y0 = Math.max(0, gBox.y - pad);
+            final int y1 = Math.min(buf.getHeight() - 1, gBox.y + gBox.height + pad);
+
+            // Tolerate the value-to-first-dash lead-in and inter-dash gaps. A small tolerance
+            // avoids bridging to unrelated ink; the DEFAULT_LINE_LENGTH floor applied by the
+            // caller still protects the case where no dash is detected at all.
+            final int maxGap = Math.max(1, (int) Math.rint(interline * 1.5));
+            final int xLimit = Math.min(buf.getWidth() - 1, staff.getAbscissa(RIGHT));
+
+            int gap = 0;
+
+            for (int x = gBox.x + gBox.width; x <= xLimit; x++) {
+                boolean ink = false;
+
+                for (int y = y0; y <= y1; y++) {
+                    if (buf.get(x, y) != BACKGROUND) {
+                        ink = true;
+                        break;
+                    }
+                }
+
+                if (ink) {
+                    lastInk = x;
+                    gap = 0;
+                } else if (++gap > maxGap) {
+                    break;
+                }
+            }
+        } catch (Exception ex) {
+            logger.warn("Error detecting octave shift dash extent {}", ex.toString());
+        }
+
+        return lastInk;
+    }
+
+    //-------------//
+    // selectStaff //
+    //-------------//
+    /**
+     * Select the staff an octave shift should bind to, in a grand-staff-aware way.
+     * <p>
+     * The sign is drawn above the staff it modifies (ALTA) or below it (BASSA). When the sign lies
+     * above the ordinate-closest staff, we bind to the staff at or below the sign; when below, to
+     * the staff at or above the sign. For clear single-staff (or clearly-outside) cases this returns
+     * the ordinate-closest staff unchanged.
+     *
+     * @param closest the ordinate-closest staff
+     * @param center  the value symbol center
+     * @return the staff to bind to, or null
+     */
+    private static Staff selectStaff (Staff closest,
+                                      Point center)
+    {
+        if (closest == null) {
+            return null;
+        }
+
+        final SystemInfo system = closest.getSystem();
+        final double top = closest.getFirstLine().yAt((double) center.x);
+        final double bottom = closest.getLastLine().yAt((double) center.x);
+
+        if (center.y < top) {
+            // Sign above the closest staff -> it modifies the staff at or below the sign
+            final Staff below = system.getStaffAtOrBelow(center);
+            return (below != null) ? below : closest;
+        } else if (center.y > bottom) {
+            // Sign below the closest staff -> it modifies the staff at or above the sign
+            final Staff above = system.getStaffAtOrAbove(center);
+            return (above != null) ? above : closest;
+        }
+
+        return closest; // Sign within staff height (will be rejected by the caller)
     }
 
     //~ Inner Classes ------------------------------------------------------------------------------
