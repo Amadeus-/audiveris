@@ -29,6 +29,24 @@ and [#955](https://github.com/Audiveris/audiveris/issues/955).
 ![](https://github.com/Audiveris/docs/blob/master/images/SplashLogo.png)
 Logo crafted by [Katka](https://www.facebook.com/katkastreetart/)
 
+# Reprise fork changes (over upstream)
+
+This is a fork of [Audiveris](https://github.com/Audiveris/audiveris), used as the OMR engine
+behind **Reprise**. The `reprise` branch carries the OMR-engine improvements listed below, which
+are **not** present in upstream `development` or in any upstream release. The `development` branch
+here is kept as a pristine mirror of upstream.
+
+This is a living list, updated as fork engine patches are added. Fork infrastructure (the
+`+Build+`/`+Update+` setup scripts, the developer Guide, and `.gitattributes`) is intentionally
+not listed here — only engine behavior changes are.
+
+| Change | What it does, and why | Commit |
+| --- | --- | --- |
+| Octave-shift (8va/8vb) staff + span | Binds an octave shift to the correct staff of a grand staff (the staff it sits above/below, rather than just the ordinate-closest one) and measures the real extent of the dashed "8va&nbsp;-&nbsp;-&nbsp;-&nbsp;-" line from the image. The exported MusicXML `<octave-shift>` is then a complete start+stop spanner on the right staff. Previously the sign could attach to the wrong staff and emit an orphan start with no matching stop, which downstream importers silently discard. | `5039ecf9b` |
+| Organ grand-staff brace switch | Adds a `bracedToConnectedPartBelow` processing switch so a detected manual brace that is bar-connected to the part below fuses into a single grand staff, instead of being rejected and over-split into separate parts. | `e05500bdb` |
+| Drop positioned `<credit>` on export | Omits absolutely-positioned `<credit>` elements from the exported MusicXML, so stray page-positioned credit text does not leak into the importing application as misplaced frames. | `27696f3cf` |
+| Image-bounds crash guard | Clamps `AreaUtil.verticalCore` pixel accesses to the image bounds, guarding against an out-of-bounds crash on certain inputs. | `12aa8552c` |
+
 # Audiveris - Open-source Optical Music Recognition
 
 The goal of an OMR application is to allow the end-user to transcribe a score image into
