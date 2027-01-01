@@ -128,6 +128,7 @@ import org.audiveris.proxymusic.BeamValue;
 import org.audiveris.proxymusic.Clef;
 import org.audiveris.proxymusic.ClefSign;
 import org.audiveris.proxymusic.Coda;
+import org.audiveris.proxymusic.Credit;
 import org.audiveris.proxymusic.Defaults;
 import org.audiveris.proxymusic.Degree;
 import org.audiveris.proxymusic.DegreeAlter;
@@ -3184,6 +3185,14 @@ public class PartwiseBuilder
                     scorePartwise.getIdentification().getCreator().add(typedText);
                 }
 
+                case Footer -> {
+                    // Emit a bottom-positioned <credit credit-type="footer"> (one per row).
+                    // This is the one positioned credit the export keeps; the Reprise import
+                    // routes on credit-type="footer" to place the text in the footer frame.
+                    emitFooterCredit(sentence);
+                    return;
+                }
+
                 case UnknownRole -> {
                     return;
                 }
@@ -3195,12 +3204,84 @@ public class PartwiseBuilder
                 }
             }
 
-            // Only the clean <identification> / <movement-title> metadata built above is emitted.
-            // Positioned <credit> elements are intentionally not written, to avoid piling
-            // mis-roled footers and boilerplate into the title frame.
+            // Apart from the Footer credit emitted above, no positioned <credit> elements
+            // are written: the clean <identification> / <movement-title> metadata built
+            // above is the only other output, to avoid piling mis-roled boilerplate into
+            // the title frame.
         } catch (Exception ex) {
             logger.warn(ct.trans("error.visiting.in", sentence, current.page, ex), ex);
         }
+    }
+
+    //-------------------//
+    // emitFooterCredit //
+    //-------------------//
+    /**
+     * Emit a bottom-positioned <code>&lt;credit credit-type="footer"&gt;</code> for a
+     * footer sentence (publisher / license / edition notice recognized low on the page).
+     * <p>
+     * One credit is emitted per footer row; multiple footer rows yield several credits,
+     * ordered vertically by their default-y. The explicit <code>credit-type="footer"</code>
+     * is what the Reprise import routes on to place the text in the footer frame, aligned
+     * (centered, or flush to the nearer system edge) per the scan.
+     *
+     * @param sentence the footer sentence to export
+     */
+    private void emitFooterCredit (SentenceInter sentence)
+    {
+        final Sheet sheet = current.page.getSheet();
+        final Rectangle box = sentence.getBounds();
+
+        if (box == null) {
+            return;
+        }
+
+        final Credit pmCredit = factory.createCredit();
+
+        // For MusicXML, page # is counted from 1, whatever the pageIndex
+        pmCredit.setPage(new BigInteger("" + (1 + score.getPageIndex(current.page))));
+
+        // <credit-type>footer</credit-type> : explicit, the Reprise import routes on it
+        final JAXBElement jeType = factory.createCreditCreditType("footer");
+        pmCredit.getCreditTypeOrLinkOrBookmark().add(jeType);
+
+        // <credit-words> : the footer text itself
+        final FormattedText creditWords = factory.createFormattedText();
+        creditWords.setValue(sentence.getValue());
+        setFontInfo(creditWords, sentence);
+
+        // default-y : lower page region, measured upward from the page bottom (with margin)
+        final Point2D pt = sentence.getLocation();
+        creditWords.setDefaultY(
+                toTenths(sheet.getHeight() - pt.getY()).add(pageVerticalMargin));
+
+        // Horizontal alignment: centered if near page center, else flush to the nearer
+        // system edge (left or right) to match the scanned layout.
+        final SystemInfo system = sentence.getSig().getSystem();
+        final int boxCenterX = box.x + (box.width / 2);
+        final int pageCenter = sheet.getWidth() / 2;
+        final int maxCenterDx = sheet.getScale().toPixels(constants.footerCenterDx);
+
+        if (Math.abs(boxCenterX - pageCenter) <= maxCenterDx) {
+            creditWords.setDefaultX(toTenths(pageCenter).add(pageHorizontalMargin));
+            creditWords.setJustify(LeftCenterRight.CENTER);
+            creditWords.setHalign(LeftCenterRight.CENTER);
+        } else if (Math.abs(boxCenterX - system.getLeft()) <= Math.abs(
+                boxCenterX - system.getRight())) {
+            // Nearer the left system edge
+            creditWords.setDefaultX(toTenths(box.x).add(pageHorizontalMargin));
+            creditWords.setJustify(LeftCenterRight.LEFT);
+            creditWords.setHalign(LeftCenterRight.LEFT);
+        } else {
+            // Nearer the right system edge
+            creditWords.setDefaultX(toTenths(box.x + box.width).add(pageHorizontalMargin));
+            creditWords.setJustify(LeftCenterRight.RIGHT);
+            creditWords.setHalign(LeftCenterRight.RIGHT);
+        }
+
+        final JAXBElement jeCreditWords = factory.createCreditCreditWords(creditWords);
+        pmCredit.getCreditTypeOrLinkOrBookmark().add(jeCreditWords);
+        scorePartwise.getCredit().add(pmCredit);
     }
 
     //-------------//
@@ -4008,6 +4089,10 @@ public class PartwiseBuilder
                 "count",
                 1,
                 "Default value for multirest measure count");
+
+        private final Scale.Fraction footerCenterDx = new Scale.Fraction(
+                30,
+                "Maximum horizontal distance from page center for a centered footer credit");
     }
 
     //---------//

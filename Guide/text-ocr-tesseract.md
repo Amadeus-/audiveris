@@ -80,11 +80,11 @@
 
 ## 6. Roles — `TextRole` and `TextRole.guess` (`omr\text\TextRole.java`)
 
-`enum TextRole`: `UnknownRole, Lyrics, ChordName, Title, Direction, Number, PartName, Creator, CreatorArranger, CreatorComposer, CreatorLyricist, Rights, EndingNumber, EndingText, Rehearsal, RepeatCount, Metronome` (`:54-89`). `isCreator()` (`:157`). `getText()/getTip()` read `<Name>.text` / `.toolTipText` from a resource bundle (`:115-147`).
+`enum TextRole`: `UnknownRole, Lyrics, ChordName, Title, Direction, Number, PartName, Creator, CreatorArranger, CreatorComposer, CreatorLyricist, Rights, Footer, EndingNumber, EndingText, Rehearsal, RepeatCount, Metronome` (after the fork `Footer` patch). `isCreator()`. `getText()/getTip()` read `<Name>.text` / `.toolTipText` from a resource bundle. ⭐ **`Footer` is a fork-only role** (inserted after `Rights`) for long bottom-margin text (publisher / license / edition notices) — persistence-safe because `SentenceInter.role` is an `@XmlAttribute` serialized by name, not ordinal. A base-bundle key `Footer.text`/`.toolTipText` was added to `TextRole.properties` (required: `getText()` does `ResourceBundle.getString`, which throws on a missing key). See the BELOW_STAVES row below and `score-and-musicxml-export.md` for its credit export.
 
 `guess(line, system, lyricsAllowed, metronomeAllowed)` (`:189-383`) — **returns `null` if `line == null` or `line.getBounds() == null`** (`:194-205`), otherwise one of:
 1. **`RepeatCount`** if the line is a **single word** that `StaffBarlineInter.repeatCountOf` accepts (`x4`, `4x`) — wherever it is (`:211-214`).
-2. Geometry flags: `isAllChords` (every word passes `ChordNameInter.createValid`), `isMainlyItalic`, `systemPosition = system.getStaffPosition(left)` (`ABOVE_STAVES` / `WITHIN_STAVES` / `BELOW_STAVES`), part position, closest staff, `closeToStaff` (`staffDy ≤ maxStaffDy 7 I`), `farFromStaff` (`≥ minStaffDy 6 I`), `leftOfStaves`, `onWesternStaff`, `pageCentered` (`±maxCenterDx 30 I` of page centre), `rightAligned` (`±maxRightDx 2 I` of system right **and** starts right of staff mid), `shortSentence ≤ 35 I`, `tinySentence ≤ 2.5 I`, `highText ≥ minTitleHeight 2 I` (constants `:393-419`). `hasVowel` is computed and **unused** (all `&& hasVowel` clauses are commented out).
+2. Geometry flags: `isAllChords` (every word passes `ChordNameInter.createValid`), `isMainlyItalic`, `systemPosition = system.getStaffPosition(left)` (`ABOVE_STAVES` / `WITHIN_STAVES` / `BELOW_STAVES`), part position, closest staff, `closeToStaff` (`staffDy ≤ maxStaffDy 7 I`), `farFromStaff` (`≥ minStaffDy 6 I`), `farFromStaff2` (`≥ minFooterStaffDy 10 I` — fork, for Footer), `bottomMargin` (`box.y ≥ sheet.height × minFooterY 0.85` — fork, a `Constant.Ratio`, for Footer), `leftOfStaves`, `onWesternStaff`, `pageCentered` (`±maxCenterDx 30 I` of page centre), `rightAligned` (`±maxRightDx 2 I` of system right **and** starts right of staff mid), `shortSentence ≤ 35 I`, `tinySentence ≤ 2.5 I`, `highText ≥ minTitleHeight 2 I` (constants `:393-419`). `hasVowel` is computed and **unused** (all `&& hasVowel` clauses are commented out).
 3. Decision table (`switch (systemPosition)`):
 
 | Position | Rule (first match) | Role |
@@ -105,6 +105,7 @@
 | `BELOW_STAVES` | `tinySentence` | `UnknownRole` |
 | | `isMainlyItalic` | `Direction` |
 | | `pageCentered && shortSentence && lastSystem && farFromStaff` | **`Rights`** (copyright) |
+| | `lastSystem && farFromStaff2 && !tinySentence && bottomMargin` | **`Footer`** (fork-only; runs AFTER Rights) |
 | | single-staff part, `lyricsAllowed`, (`lyrics` ∨ `lyricsAboveStaff`), part position `BELOW_STAVES` | **`Lyrics`** |
 | default | | `UnknownRole` |
 

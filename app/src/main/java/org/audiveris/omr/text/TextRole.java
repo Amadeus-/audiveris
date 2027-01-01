@@ -21,6 +21,7 @@
 // </editor-fold>
 package org.audiveris.omr.text;
 
+import org.audiveris.omr.constant.Constant;
 import org.audiveris.omr.constant.ConstantSet;
 import org.audiveris.omr.math.GeoUtil;
 import org.audiveris.omr.score.StaffPosition;
@@ -77,6 +78,8 @@ public enum TextRole
     CreatorLyricist,
     /** Copyright notice. */
     Rights,
+    /** Footer text (publisher / license / edition notice in the page bottom margin). */
+    Footer,
     /** Ending number, such as "1" or "1,2". */
     EndingNumber,
     /** Ending text, when different from number. */
@@ -247,6 +250,12 @@ public enum TextRole
         boolean closeToStaff = staffDy <= scale.toPixels(constants.maxStaffDy);
         boolean farFromStaff = staffDy >= scale.toPixels(constants.minStaffDy);
 
+        // Far below the staff (footer text sits well under the last system)?
+        boolean farFromStaff2 = staffDy >= scale.toPixels(constants.minFooterStaffDy);
+
+        // Within the page bottom margin (footer text sits low on the page)?
+        boolean bottomMargin = box.y >= (sheet.getHeight() * constants.minFooterY.getValue());
+
         // Begins before left side of the part (and stops before staff center abscissa)?
         boolean leftOfStaves = (left.x < system.getLeft()) && (right.x <= staffMidX);
 
@@ -367,6 +376,15 @@ public enum TextRole
                     return Rights;
                 }
 
+                // Long text well below the last system, low on the page: a footer
+                // (publisher / license / edition notice). Pure geometry, no keyword gate.
+                // The short-centered Rights test above runs first, so a true copyright
+                // line stays Rights; the staff-distance and bottom-margin guards keep
+                // single-staff lyrics (which hug their staff) from becoming Footer.
+                if (lastSystem && farFromStaff2 && !tinySentence && bottomMargin) {
+                    return Footer;
+                }
+
                 if (part.getStaves().size() == 1) {
                     if (lyricsAllowed //
                             ///&& hasVowel //
@@ -413,6 +431,14 @@ public enum TextRole
         private final Scale.Fraction minStaffDy = new Scale.Fraction(
                 6,
                 "Minimum distance below staff for a copyright");
+
+        private final Scale.Fraction minFooterStaffDy = new Scale.Fraction(
+                10,
+                "Minimum distance below staff for a footer text");
+
+        private final Constant.Ratio minFooterY = new Constant.Ratio(
+                0.85,
+                "Minimum vertical position (as ratio of page height) for a footer text");
 
         private final Scale.Fraction minTitleHeight = new Scale.Fraction(
                 2,
