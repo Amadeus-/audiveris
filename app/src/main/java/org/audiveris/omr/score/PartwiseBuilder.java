@@ -3255,25 +3255,46 @@ public class PartwiseBuilder
         creditWords.setDefaultY(
                 toTenths(sheet.getHeight() - pt.getY()).add(pageVerticalMargin));
 
-        // Horizontal alignment: centered if near page center, else flush to the nearer
-        // system edge (left or right) to match the scanned layout.
+        // Horizontal alignment: decided from the line's LEFT/RIGHT EDGE relative to the
+        // system margins, NOT from the bbox centroid. A long footer that starts at the
+        // left margin but wraps wide across the page has a near-center centroid yet is a
+        // LEFT-aligned line; edge-first classification gets it right where centroid-first
+        // wrongly called it center.
         final SystemInfo system = sentence.getSig().getSystem();
+        final int leftEdge = box.x;
+        final int rightEdge = box.x + box.width;
         final int boxCenterX = box.x + (box.width / 2);
         final int pageCenter = sheet.getWidth() / 2;
         final int maxCenterDx = sheet.getScale().toPixels(constants.footerCenterDx);
+        final int maxEdgeDx = sheet.getScale().toPixels(constants.footerEdgeDx);
+        final boolean leftFlush = Math.abs(leftEdge - system.getLeft()) <= maxEdgeDx;
+        final boolean rightFlush = Math.abs(rightEdge - system.getRight()) <= maxEdgeDx;
 
-        if (Math.abs(boxCenterX - pageCenter) <= maxCenterDx) {
+        if (leftFlush) {
+            // Left edge sits at the left margin: a LEFT-aligned line, even when the text is
+            // long/wide and its centroid lands near page center (also covers a full-width
+            // line flush to both margins, which reads as left-aligned).
+            creditWords.setDefaultX(toTenths(box.x).add(pageHorizontalMargin));
+            creditWords.setJustify(LeftCenterRight.LEFT);
+            creditWords.setHalign(LeftCenterRight.LEFT);
+        } else if (rightFlush) {
+            // Right edge at the right margin (and left edge indented): a RIGHT-aligned line.
+            creditWords.setDefaultX(toTenths(box.x + box.width).add(pageHorizontalMargin));
+            creditWords.setJustify(LeftCenterRight.RIGHT);
+            creditWords.setHalign(LeftCenterRight.RIGHT);
+        } else if (Math.abs(boxCenterX - pageCenter) <= maxCenterDx) {
+            // Indented on both sides and roughly page-centered: a genuinely CENTERED line.
             creditWords.setDefaultX(toTenths(pageCenter).add(pageHorizontalMargin));
             creditWords.setJustify(LeftCenterRight.CENTER);
             creditWords.setHalign(LeftCenterRight.CENTER);
         } else if (Math.abs(boxCenterX - system.getLeft()) <= Math.abs(
                 boxCenterX - system.getRight())) {
-            // Nearer the left system edge
+            // Fallback (neither flush nor centered): nearer the left system edge
             creditWords.setDefaultX(toTenths(box.x).add(pageHorizontalMargin));
             creditWords.setJustify(LeftCenterRight.LEFT);
             creditWords.setHalign(LeftCenterRight.LEFT);
         } else {
-            // Nearer the right system edge
+            // Fallback: nearer the right system edge
             creditWords.setDefaultX(toTenths(box.x + box.width).add(pageHorizontalMargin));
             creditWords.setJustify(LeftCenterRight.RIGHT);
             creditWords.setHalign(LeftCenterRight.RIGHT);
@@ -4093,6 +4114,10 @@ public class PartwiseBuilder
         private final Scale.Fraction footerCenterDx = new Scale.Fraction(
                 30,
                 "Maximum horizontal distance from page center for a centered footer credit");
+
+        private final Scale.Fraction footerEdgeDx = new Scale.Fraction(
+                15,
+                "Maximum distance from a system margin for a footer credit edge to count as flush to that margin");
     }
 
     //---------//
